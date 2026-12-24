@@ -13,19 +13,84 @@ is a brochure.
 
 ## Threat model
 
-**In scope.**
+### What is protected
+
+| Asset | Where it lives |
+|---|---|
+| Provider keys | Environment variables, read by the adapters in `providers/`. Each key is sent only as a header to its own provider. |
+| Caller API keys | `config/gateway.yaml` or `CONDUIT_GATEWAY__API_KEYS`. Logs carry a 12-character hash (`router/cost.py`, `key_fingerprint`). |
+| Prompt contents and the entity map | In memory for one request. Prompt text is not stored unless `persist_text` is on. The entity map is never logged (`guards/base.py`, `log_verdict`). |
+| Money | Every call to a paid provider. |
+| Honest answers | A caller must be able to trust that a 200 came from a real model. |
+
+### Who could attack
+
+- **Someone on the network with no key.** Wants free model calls or data.
+- **A caller with a valid key.** Wants more than their row in `gateway.yaml` allows.
+- **The author of text inside a prompt**, such as a pasted email or quote. Wants to
+  steer the model. The caller may not know the text is hostile.
+- **A provider that fails or is slow.** Not an attacker, but its error text and its
+  outages are untrusted input.
+- **The author of a pull request.** Wants a secret from CI, or a deploy.
+
+The operator who edits `config/`, sets the environment or approves a deploy is
+trusted. Someone with that access can turn any control off.
+
+### Trust boundaries
+
+```
+ caller ──①──► gateway ──②──► provider
+                  │
+                  ③ logs and telemetry files
+
+ pull request ──④──► CI ──(manual, approved)──► Cloud Run
+```
+
+1. **Caller to gateway.** Treat everything in the request as untrusted. For example,
+   the caller's own `metadata.team` is overwritten with the key's team (`gateway/pipeline.py`,
+   `_attribute`).
+2. **Gateway to provider.** What the PII guard finds is replaced before the call.
+   Request `metadata` is not sent. Provider error text does not cross back to the caller
+   (`gateway/errors.py`, `_all_providers_failed`).
+3. **Gateway to disk.** See [Data retention](#data-retention).
+4. **Pull request to deploy.** CI has no secret to give. Deploys are manual.
+
+### Threats and controls
+
+**In scope.** Paths are under `src/conduit/` unless they start with a dot, `infra`
+or `tests`.
 
 | Threat | Control | Where |
 |---|---|---|
 | PII reaching a vendor | reversible redaction before the provider call | `guards/pii.py` |
 | Placeholders reaching the caller | rehydration from the ingress entity map | `gateway/pipeline.py` |
-| Prompt injection / instruction override | layered detector, fail-closed above threshold | `guards/injection.py` |
-| An unknown caller | static API key → team, quota, ceiling | `gateway/auth.py` |
-| One caller starving the rest | per-key token bucket | `gateway/ratelimit.py` |
+| Prompt injection / instruction override | pattern and behavioral scoring, fail-closed above threshold | `guards/injection.py` |
+| An unknown caller on the completion routes | static API key, checked before any guard or provider work | `gateway/auth.py`, `gateway/routes.py` |
+| One caller starving the rest | per-key sliding window, one minute | `gateway/ratelimit.py` |
 | Runaway spend | per-key daily ledger, downgrade or 429 | `router/cost.py` |
+| Provider error text reaching the caller | fixed messages, detail kept in the log | `gateway/errors.py` |
+| Invented answers during an outage | mock provider off when any key is set | `providers/registry.py` |
 | Vendor lock-in / silent SDK creep | AST guard over every module | `tests/test_no_vendor_imports.py` |
 | Credential in a build log | Secret Manager references, never values | `.github/workflows/deploy.yml` |
-| Container escape blast radius | non-root uid 10001, no shell, core-only install | `infra/Dockerfile` |
+| Container escape blast radius | non-root uid 10001, no login shell, core-only install | `infra/Dockerfile` |
+
+### Limits of these controls
+
+A control is only worth what it covers. These are the known limits by design.
+
+- **Names.** Without Presidio, a person's name is redacted only near a cue such as a
+  title, a role word or a sign-off (`guards/pii.py`, `RegexAnalyzer`). Presidio is
+  not in `pyproject.toml`, so a normal install does not have it.
+- **The LLM injection classifier is not connected.** `create_app` builds the guard
+  chain without a classifier (`gateway/app.py`), so `injection.llm_classifier: true`
+  changes nothing in the running gateway today.
+- **The budget slows spending. It does not stop it by default.** `on_exceed` ships as
+  `downgrade_tier`, which has a floor at `trivial`. Use `reject` for a hard stop.
+  Cost is added after the reply, so requests in flight at the same time can go over.
+- **Budgets and rate limits are per process.** They live in memory, reset on restart,
+  and are counted separately by each Cloud Run instance.
+- **The egress guard does not redact.** It can block a completion that scores as an
+  injection. PII that the model itself produces is recorded and passed on.
 
 **Out of scope**, deliberately, and named in the epic: SSO/OIDC (static API keys,
 exactly like the `mcp-gateway` prior art), multi-tenant data isolation beyond
@@ -244,8 +309,51 @@ and lands in a file nobody scrubs. It is a config value rather than a
 constructor default precisely so that flipping it is a visible, reviewable
 decision. Leave it off outside a local debugging session.
 
+With `persist_text` on, the stored prompt is the caller's original, before
+redaction (`telemetry/recorder.py`, `begin`).
+
 Telemetry otherwise stores metadata only: model, provider, tier, token counts,
-cost, latency, guard verdict categories, and a trace id.
+cost, latency, guard verdict categories, a workflow tag, and a trace id. Two of
+those fields can still hold text that Conduit did not write:
+
+- `workflow` and `trace_id` are saved as the caller sent them. On the OpenAI route,
+  the `user` field becomes `workflow` (`gateway/openai_compat.py`). The guards do not
+  check them, so callers must not put personal data there.
+- `error` holds the message of a failed request, which can quote up to 400 characters
+  of a provider's reply (`providers/base.py`, `classify_http_error`).
+
+---
+
+## For reviewers, human or Claude
+
+**Look hard at a change that does one of these:**
+
+- adds a route without the `Caller` dependency in `gateway/routes.py`
+- reads message text before the ingress guard, or sends anything but the redacted
+  request to a provider
+- logs or stores prompt text, the entity map or a raw key
+- puts `str(exc)` or provider text in a reply
+- weakens what a key's row allows: its team, rate limit, budget or tier ceiling
+- lets the mock provider answer when a real key is set
+- puts a caller's string into SQL as a column name, or into the dashboard without
+  `escape`
+- adds a trigger to `deploy.yml`, a secret to `ci.yml`, or a value to
+  `--set-env-vars`
+- turns a guard off, raises a threshold or changes `fail_closed`
+
+**Do not spend review time on these:**
+
+- the demo keys in `config/gateway.yaml`: they are public on purpose, for the local
+  stack
+- no TLS in the app: Cloud Run ends TLS in front of it
+- no SSO, and no shared store for budgets: out of scope, see above
+- `--forwarded-allow-ips '*'` in the Dockerfile: no code reads the client address
+- the mock provider repeating the prompt: that is its job
+
+**If you work on this repo and find a hole that someone could use,** do not put the
+details in a pull request, a commit or an issue. This repo is public. Tell the owner
+directly, and let them decide how to fix it. This page lists controls and their
+design limits. It is not a list of open holes.
 
 ---
 
