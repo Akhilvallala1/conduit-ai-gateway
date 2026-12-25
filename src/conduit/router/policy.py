@@ -14,7 +14,14 @@ from pydantic import BaseModel
 from conduit.config import ModelsConfig, ModelSpec, RoutingConfig
 from conduit.contracts import Complexity, Usage
 
-__all__ = ["TIER_LADDER", "PolicyError", "RoutingPolicy", "TierChain", "price_usd"]
+__all__ = [
+    "TIER_LADDER",
+    "ModelNotAllowedError",
+    "PolicyError",
+    "RoutingPolicy",
+    "TierChain",
+    "price_usd",
+]
 
 # Cheapest to most expensive. `downgrade` walks left and floors at trivial.
 TIER_LADDER: tuple[Complexity, ...] = (
@@ -30,6 +37,20 @@ CACHE_WRITE_MULTIPLIER = 1.25
 
 class PolicyError(Exception):
     """Raised when routing config and the model registry disagree."""
+
+
+class ModelNotAllowedError(Exception):
+    """A request named a model above its key's `max_tier`.
+
+    The gateway renders it as HTTP 403. `model` is always an id from
+    `config/models.yaml`, so it is safe to show to the caller.
+    """
+
+    def __init__(self, model: str, model_tier: Complexity, max_tier: Complexity) -> None:
+        super().__init__(f"{model} needs tier {model_tier.value}; the key has {max_tier.value}")
+        self.model = model
+        self.model_tier = model_tier
+        self.max_tier = max_tier
 
 
 def price_usd(spec: ModelSpec, usage: Usage) -> float:
@@ -107,18 +128,25 @@ class RoutingPolicy:
         index = TIER_LADDER.index(tier)
         return TIER_LADDER[min(len(TIER_LADDER) - 1, index + 1)]
 
+    def lowest_tier(self, model: str) -> Complexity | None:
+        """The lowest tier `config/models.yaml` lists for a model.
+
+        None for a model with no row there, which no provider here can serve. A
+        row with an empty `tiers` list counts as the top tier.
+        """
+        spec = self.models.models.get(model) if self.models is not None else None
+        if spec is None:
+            return None
+        return min(spec.tiers, key=TIER_LADDER.index, default=TIER_LADDER[-1])
+
     def admits(self, model: str, limit: Complexity) -> bool:
         """True when a caller limited to `limit` may use `model`.
 
-        A model counts as the lowest tier that `config/models.yaml` lists for it,
-        so one that serves `standard` and `complex` is open to a `standard` key.
-        A model with no row there has no known tier or price, so it counts as the
-        top tier.
+        A model that serves `standard` and `complex` is open to a `standard` key.
+        A model with no known tier or price counts as the top tier.
         """
-        spec = self.models.models.get(model) if self.models is not None else None
-        ranks = [TIER_LADDER.index(tier) for tier in spec.tiers] if spec is not None else []
-        rank = min(ranks, default=len(TIER_LADDER) - 1)
-        return rank <= TIER_LADDER.index(limit)
+        tier = self.lowest_tier(model) or TIER_LADDER[-1]
+        return TIER_LADDER.index(tier) <= TIER_LADDER.index(limit)
 
     def cheapest_model(self, tier: Complexity = Complexity.TRIVIAL) -> str:
         """The cheapest chain entry for a tier — what the tie-break runs on.

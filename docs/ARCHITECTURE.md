@@ -52,7 +52,7 @@ rather than quietly shipping an unguarded prompt to a vendor.
 |---|---|---|---|
 | Auth | `gateway/auth.py` | key → team, rate limit, daily budget, tier ceiling | 401, before any guard runs |
 | Ingress guard | `guards/` | PII redaction + injection risk | 400 with a logged verdict above threshold |
-| Router | `router/` | complexity tier → ordered model chain | budget breach → downgrade or 429; a named model above the key's limits → the router's pick |
+| Router | `router/` | complexity tier → ordered model chain | budget breach → downgrade or 429; a named model above the key's `max_tier` → 403 |
 | Provider | `providers/failover.py` | walk the chain; retry, then fail over | 502 only when every hop is exhausted |
 | Egress guard | `guards/` | re-scan the completion, rehydrate placeholders | observed, never re-redacted |
 | Telemetry | `telemetry/` | exactly one row per request | never fails the request |

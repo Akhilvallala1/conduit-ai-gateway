@@ -631,12 +631,35 @@ def test_the_tier_ceiling_applies_to_a_request_that_names_its_model(
         capped = client.post(path, json=body, headers={"X-API-Key": TRIVIAL_KEY})
         allowed = client.post(path, json=body, headers=AUTH)
 
-    assert capped.status_code == 200, capped.text
-    assert capped.json()["model"] == ECHO
+    assert capped.status_code == 403, capped.text
+    error = capped.json()["error"]
+    assert error["type"] == "permission_error"
+    assert error["code"] == "model_not_allowed"
+    assert error["conduit"] == {
+        "limit": "max_tier",
+        "max_tier": "trivial",
+        "model": TOP,
+        "model_tier": "complex",
+    }
+    assert "max_tier" in error["message"]
     # A key with no ceiling and budget left still gets the model it asked for.
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["model"] == TOP
-    assert [model for _, model in scripted.calls] == [ECHO, TOP]
+    # The refused request reached no provider.
+    assert [model for _, model in scripted.calls] == [TOP]
+
+
+def test_a_refused_model_is_one_telemetry_row_and_no_spend(tmp_path: Path) -> None:
+    scripted = ScriptedProvider(models=(ECHO, SECONDARY, TOP))
+    app = limited_key_app(tmp_path, scripted, daily_budget_usd=None)
+    with TestClient(app) as client:
+        client.post(
+            "/v1/complete",
+            json={**native_body(), "model": TOP},
+            headers={"X-API-Key": TRIVIAL_KEY},
+        )
+        written = rows(app)
+    assert [(row.status, row.team, row.cost_usd) for row in written] == [("error", "cheap", 0.0)]
 
 
 @pytest.mark.parametrize("path", ["/v1/complete", "/v1/chat/completions"])

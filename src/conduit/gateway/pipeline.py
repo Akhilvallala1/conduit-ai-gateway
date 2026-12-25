@@ -335,12 +335,11 @@ class Pipeline:
                 capped_to=route.tier.value,
                 key=principal.fingerprint,
             )
-        if route.model_limited:
+        if route.model_replaced:
             log.info(
-                "gateway.model_limited",
+                "gateway.model_replaced",
                 tier=route.tier.value,
                 serving=route.primary,
-                over_budget=route.budget.exceeded,
                 key=principal.fingerprint,
             )
         trace.set_tier(route.tier)
