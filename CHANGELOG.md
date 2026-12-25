@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.0 (2026-12-25)
+
+### Behavior change: a key's limits apply to a request that names its model
+
+`max_tier` and the daily budget apply in the same way to every request. When a
+request names a model in `config/models.yaml`:
+
+| The model is | You get |
+|---|---|
+| Within the key's limits | The model you named |
+| Above the key's `max_tier` | HTTP 403, code `model_not_allowed` |
+| Any model, when the key is over budget and `on_exceed` is `reject` | HTTP 429, code `budget_exceeded` |
+| Above the downgraded tier, when the key is over budget and `on_exceed` is `downgrade_tier` | HTTP 200 from the model the router picks at the downgraded tier |
+
+A model counts as the lowest tier in its `tiers` list. So a model with
+`tiers: [standard, complex]` is open to a key with `max_tier: standard`. The 403
+comes first when a request is over both limits.
+
+If your code names a model, handle the 403: name a model within the limit, or
+leave `model` out and the router picks one. The error names the limit, the model
+and the tier it needs. To let a key use a larger model, raise its `max_tier` in
+`config/gateway.yaml`.
+
+`config/routing.yaml` ships with `on_exceed: downgrade_tier`. On those replies the
+`X-Conduit-Budget-Exceeded` header says `action=downgrade_tier`, and `model` names
+the model that answered. Set `on_exceed: reject` if you want an error instead.
+
+A named model within `max_tier` is kept when the prompt itself is above that tier.
+
 ## 0.2.0 (2026-12-25)
 
 ### Behavior change: `finish_reason` is now the provider's real reason

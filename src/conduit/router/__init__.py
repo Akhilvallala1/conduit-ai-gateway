@@ -18,7 +18,14 @@ from .cost import (
     BudgetExceededError,
     SpendLedger,
 )
-from .policy import TIER_LADDER, PolicyError, RoutingPolicy, TierChain, price_usd
+from .policy import (
+    TIER_LADDER,
+    ModelNotAllowedError,
+    PolicyError,
+    RoutingPolicy,
+    TierChain,
+    price_usd,
+)
 from .service import Router, RouteResult
 from .settings import ClassifierSettings, load_classifier_settings
 
@@ -33,6 +40,7 @@ __all__ = [
     "ClassifierSettings",
     "ClassifierStats",
     "LRUCache",
+    "ModelNotAllowedError",
     "PolicyError",
     "RouteResult",
     "Router",

@@ -4,4 +4,4 @@ Import the frozen interface contract from `conduit.contracts`; every component
 in the system is built against those shapes.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

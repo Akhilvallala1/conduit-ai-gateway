@@ -41,7 +41,6 @@ import structlog
 from conduit.contracts import (
     CompletionRequest,
     CompletionResponse,
-    Complexity,
     GuardVerdict,
     Message,
 )
@@ -50,7 +49,7 @@ from conduit.gateway.errors import GuardRejectedError
 from conduit.guards import GuardChain, rehydrate
 from conduit.providers.base import TIER_METADATA_KEY
 from conduit.providers.failover import FailoverChain
-from conduit.router.policy import TIER_LADDER, PolicyError
+from conduit.router.policy import PolicyError
 from conduit.router.service import Router, RouteResult
 from conduit.telemetry.recorder import Recorder, RequestTrace
 
@@ -192,10 +191,6 @@ def _redact_messages(messages: list[Message], entity_map: dict[str, str]) -> lis
     return redacted
 
 
-def _cap_tier(tier: Complexity, ceiling: Complexity) -> Complexity:
-    return ceiling if TIER_LADDER.index(tier) > TIER_LADDER.index(ceiling) else tier
-
-
 class Pipeline:
     """Holds the four wave-2 components and runs a request through them once."""
 
@@ -330,24 +325,25 @@ class Pipeline:
         stages.enter(Stage.ROUTER)
         # An unmetered anonymous caller passes `None`, which is how the budget
         # enforcer is told not to account for this request at all.
-        route = await self._router.route(req, api_key=principal.api_key or None)
-        route = self._apply_tier_ceiling(route, principal)
+        route = await self._router.route(
+            req, api_key=principal.api_key or None, max_tier=principal.max_tier
+        )
+        if route.tier is not route.budget.tier:
+            log.info(
+                "gateway.tier_capped",
+                requested=route.budget.tier.value,
+                capped_to=route.tier.value,
+                key=principal.fingerprint,
+            )
+        if route.model_replaced:
+            log.info(
+                "gateway.model_replaced",
+                tier=route.tier.value,
+                serving=route.primary,
+                key=principal.fingerprint,
+            )
         trace.set_tier(route.tier)
         return route
-
-    def _apply_tier_ceiling(self, route: RouteResult, principal: Principal) -> RouteResult:
-        """Enforce the key's `max_tier` policy on the router's verdict."""
-        capped = _cap_tier(route.tier, principal.max_tier)
-        if capped is route.tier:
-            return route
-        chain = self._router.policy.chain_for(capped).models
-        log.info(
-            "gateway.tier_capped",
-            requested=route.tier.value,
-            capped_to=capped.value,
-            key=principal.fingerprint,
-        )
-        return route.model_copy(update={"tier": capped, "chain": chain})
 
     async def _call(
         self,

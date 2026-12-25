@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 from conduit.contracts import GuardVerdict
 from conduit.providers.failover import AllProvidersFailedError
 from conduit.router.cost import BudgetExceededError
+from conduit.router.policy import ModelNotAllowedError
 
 __all__ = [
     "BadRequestError",
@@ -218,6 +219,29 @@ def _budget_response(exc: BudgetExceededError) -> JSONResponse:
     )
 
 
+def _model_not_allowed_response(exc: ModelNotAllowedError) -> JSONResponse:
+    """403 that names the limit, so the caller knows what to change.
+
+    A 403 and not a 429: waiting does not help, and an SDK retries a 429.
+    """
+    return JSONResponse(
+        status_code=403,
+        content=error_payload(
+            f"This API key is limited to max_tier {exc.max_tier.value!r}, and "
+            f"{exc.model} needs {exc.model_tier.value!r}. Name a model within the "
+            "limit, or leave `model` out and the gateway picks one.",
+            "permission_error",
+            code="model_not_allowed",
+            conduit={
+                "limit": "max_tier",
+                "max_tier": exc.max_tier.value,
+                "model": exc.model,
+                "model_tier": exc.model_tier.value,
+            },
+        ),
+    )
+
+
 def install_error_handlers(app: FastAPI) -> None:
     """Wire every failure mode onto the one envelope."""
 
@@ -243,6 +267,17 @@ def install_error_handlers(app: FastAPI) -> None:
             spent_usd=exc.decision.spent_usd,
         )
         return _budget_response(exc)
+
+    @app.exception_handler(ModelNotAllowedError)
+    async def _model_not_allowed(_: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, ModelNotAllowedError)
+        log.warning(
+            "gateway.model_not_allowed",
+            model=exc.model,
+            model_tier=exc.model_tier.value,
+            max_tier=exc.max_tier.value,
+        )
+        return _model_not_allowed_response(exc)
 
     @app.exception_handler(AllProvidersFailedError)
     async def _all_providers_failed(_: Request, exc: Exception) -> JSONResponse:
