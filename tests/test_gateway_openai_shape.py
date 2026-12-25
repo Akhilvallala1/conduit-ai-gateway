@@ -166,3 +166,21 @@ def test_routing_detail_rides_in_the_x_conduit_extension() -> None:
     assert out.x_conduit["routed_tier"] == "complex"
     assert out.x_conduit["fallback_from"] == ["a", "b"]
     assert out.x_conduit["trace_id"] == "abc123"
+
+
+@pytest.mark.parametrize("reported", ["length", "content_filter"])
+def test_an_unfinished_reply_is_never_reported_as_stop(reported: str) -> None:
+    """Even when the token count alone would make it look finished."""
+    out = to_openai_response(response(finish_reason=reported), max_tokens=1024)
+    assert out.choices[0].finish_reason == reported
+
+
+def test_a_reply_that_finished_on_its_last_token_is_stop_not_length() -> None:
+    out = to_openai_response(response(finish_reason="stop"), max_tokens=4)
+    assert out.choices[0].finish_reason == "stop"
+
+
+def test_the_providers_own_stop_reason_rides_in_x_conduit() -> None:
+    out = to_openai_response(response(finish_reason="content_filter", stop_reason="refusal"))
+    assert out.x_conduit["stop_reason"] == "refusal"
+    assert "stop_reason" not in to_openai_response(response()).x_conduit

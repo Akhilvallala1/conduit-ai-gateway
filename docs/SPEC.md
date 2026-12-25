@@ -93,7 +93,9 @@ structurally true rather than aspirational, and it is enforced by a test (AC-16)
 > long, so one slot dropped hops AC-3 requires); `Usage` carries cache token
 > counts (AC-12); `risk_score` and `score` are bounded by `Field`, not by a
 > comment; and `Provider.complete`'s `model` argument is documented as
-> authoritative over `req.model`. `src/conduit/contracts.py` on `main` is the
+> authoritative over `req.model`. Added later, both optional: `finish_reason`
+> and `stop_reason` on `CompletionResponse`, so that a caller can tell a
+> finished reply from a refused or cut-off one. `src/conduit/contracts.py` on `main` is the
 > source of truth — this block mirrors it.
 
 `src/conduit/contracts.py` is the single source of truth. Every component imports from it and
@@ -136,6 +138,8 @@ class CompletionResponse(BaseModel):
     latency_ms: int
     routed_tier: Complexity
     fallback_from: list[str] = Field(default_factory=list)  # tried and failed, in order
+    finish_reason: Literal["stop", "length", "content_filter"] | None = None
+    stop_reason: str | None = None    # the provider's own word for it
 
 class Provider(Protocol):
     name: str

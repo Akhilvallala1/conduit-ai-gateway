@@ -8,9 +8,9 @@ hosted model of the same name; the prefix is stripped on the wire.
 
 import os
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 
-from conduit.contracts import CompletionRequest
+from conduit.contracts import CompletionRequest, FinishReason
 
 from .base import (
     HttpProvider,
@@ -32,6 +32,8 @@ class OllamaProvider(HttpProvider):
     """Local `/api/chat`. Free, so every priced row for it is 0.00."""
 
     name = "ollama"
+
+    finish_reasons: ClassVar[Mapping[str, FinishReason]] = {"stop": "stop", "length": "length"}
 
     def __init__(
         self,
@@ -68,6 +70,7 @@ class OllamaProvider(HttpProvider):
             model=model,
             prompt_tokens=as_int(body.get("prompt_eval_count")),
             completion_tokens=as_int(body.get("eval_count")),
+            stop_reason=as_str(body.get("done_reason")),
         )
 
     async def _probe(self) -> bool:
