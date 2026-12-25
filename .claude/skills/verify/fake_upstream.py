@@ -11,7 +11,8 @@ Change its behaviour while it runs:
     curl -X POST localhost:9100/_mode/500
 
 Modes: ok, 401, 429, 500, slow (waits 40 s, longer than the gateway's 30 s
-timeout), drop (closes the socket with no reply), badjson.
+timeout), drop (closes the socket with no reply), badjson, refusal (a 200 with no
+text and `stop_reason: refusal`).
 
 Standard library only. It binds to 127.0.0.1 and never calls out.
 """
@@ -22,7 +23,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-MODES = ("ok", "401", "429", "500", "slow", "drop", "badjson")
+MODES = ("ok", "401", "429", "500", "slow", "drop", "badjson", "refusal")
 SLOW_SECONDS = 40
 
 
@@ -71,11 +72,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(int(Handler.mode), {"error": {"message": "FAKE-UPSTREAM-DETAIL"}})
             return
         last = body["messages"][-1]["content"]
+        refused = Handler.mode == "refusal"
+        text = {"type": "text", "text": f"[fake {body['model']}] {last}"}
         self._json(
             200,
             {
                 "model": body["model"],
-                "content": [{"type": "text", "text": f"[fake {body['model']}] {last}"}],
+                "content": [] if refused else [text],
+                "stop_reason": "refusal" if refused else "end_turn",
                 "usage": {"input_tokens": len(str(body)) // 4, "output_tokens": 20},
             },
         )

@@ -11,9 +11,9 @@ As with OpenAI, `promptTokenCount` includes cached tokens and
 
 import os
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 
-from conduit.contracts import CompletionRequest
+from conduit.contracts import CompletionRequest, FinishReason
 
 from .base import (
     HttpProvider,
@@ -39,6 +39,18 @@ class GeminiProvider(HttpProvider):
     """`generateContent`. Registered only when `GOOGLE_API_KEY` is present."""
 
     name = "gemini"
+
+    finish_reasons: ClassVar[Mapping[str, FinishReason]] = {
+        "STOP": "stop",
+        "MAX_TOKENS": "length",
+        "SAFETY": "content_filter",
+        "RECITATION": "content_filter",
+        "LANGUAGE": "content_filter",
+        "BLOCKLIST": "content_filter",
+        "PROHIBITED_CONTENT": "content_filter",
+        "SPII": "content_filter",
+        "ESCALATION": "content_filter",
+    }
 
     def __init__(
         self,
@@ -74,7 +86,8 @@ class GeminiProvider(HttpProvider):
         candidates = body.get("candidates")
         if not isinstance(candidates, list) or not candidates:
             raise ProviderUnavailableError(self.name, "generateContent reply has no candidates")
-        parts = as_mapping(as_mapping(candidates[0]).get("content")).get("parts")
+        candidate = as_mapping(candidates[0])
+        parts = as_mapping(candidate.get("content")).get("parts")
         text = (
             "".join(as_str(as_mapping(part).get("text")) for part in parts)
             if isinstance(parts, list)
@@ -89,6 +102,7 @@ class GeminiProvider(HttpProvider):
             prompt_tokens=max(0, as_int(usage.get("promptTokenCount")) - cached),
             completion_tokens=as_int(usage.get("candidatesTokenCount")),
             cache_read_tokens=cached,
+            stop_reason=as_str(candidate.get("finishReason")),
         )
 
     async def _probe(self) -> bool:

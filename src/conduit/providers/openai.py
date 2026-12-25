@@ -12,9 +12,9 @@ We subtract, so cost math stays comparable across vendors.
 
 import os
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 
-from conduit.contracts import CompletionRequest
+from conduit.contracts import CompletionRequest, FinishReason
 
 from .base import (
     HttpProvider,
@@ -37,6 +37,12 @@ class OpenAIProvider(HttpProvider):
     """Chat Completions. Registered only when `OPENAI_API_KEY` is present."""
 
     name = "openai"
+
+    finish_reasons: ClassVar[Mapping[str, FinishReason]] = {
+        "stop": "stop",
+        "length": "length",
+        "content_filter": "content_filter",
+    }
 
     def __init__(
         self,
@@ -70,7 +76,8 @@ class OpenAIProvider(HttpProvider):
         choices = body.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ProviderUnavailableError(self.name, "chat completion reply has no choices")
-        message = as_mapping(as_mapping(choices[0]).get("message"))
+        choice = as_mapping(choices[0])
+        message = as_mapping(choice.get("message"))
 
         usage = as_mapping(body.get("usage"))
         cached = as_int(as_mapping(usage.get("prompt_tokens_details")).get("cached_tokens"))
@@ -80,6 +87,7 @@ class OpenAIProvider(HttpProvider):
             prompt_tokens=max(0, as_int(usage.get("prompt_tokens")) - cached),
             completion_tokens=as_int(usage.get("completion_tokens")),
             cache_read_tokens=cached,
+            stop_reason=as_str(choice.get("finish_reason")),
         )
 
     async def _probe(self) -> bool:

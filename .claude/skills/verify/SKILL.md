@@ -163,6 +163,15 @@ done
 Each failure must be a 502 that names the models tried, and each request after it a 200.
 The text `FAKE-UPSTREAM-DETAIL` must not be in a reply, and `mock:echo` must not answer.
 
+**A refusal.** The provider answers 200 but does not finish. The reply must be a 200
+with `"finish_reason":"content_filter"` and `"stop_reason":"refusal"`, not "stop":
+
+```bash
+. /tmp/conduit-verify/env.sh
+mode refusal; post '{"messages":[{"role":"user","content":"Summarise this lead in one line."}]}'
+mode ok
+```
+
 **The breaker.** The fourth request must fail in well under a second, because the
 provider is skipped. After 30 seconds a good request must work again:
 

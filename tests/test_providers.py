@@ -446,3 +446,106 @@ async def test_a_rate_limited_dormant_provider_still_reports_a_rate_limit() -> N
     )
     with pytest.raises(RateLimitedError):
         await provider.complete(request(), GPT)
+
+
+# --------------------------------------------------------------------------- #
+# Why the completion ended
+# --------------------------------------------------------------------------- #
+
+
+def openai_provider(api: FakeApi) -> OpenAIProvider:
+    return OpenAIProvider(
+        models={GPT: MODELS[GPT]},
+        api_key="k",
+        base_url="https://openai.test",
+        transport=api.transport,
+        sleep=no_sleep,
+        retry=NO_RETRY,
+    )
+
+
+def gemini_provider(api: FakeApi) -> GeminiProvider:
+    return GeminiProvider(
+        models={FLASH: MODELS[FLASH]},
+        api_key="k",
+        base_url="https://gemini.test",
+        transport=api.transport,
+        sleep=no_sleep,
+        retry=NO_RETRY,
+    )
+
+
+async def _ended(vendor: str, reason: str | None) -> CompletionResponse:
+    """One completion whose vendor reply carries `reason`, or no reason at all."""
+    if vendor == "anthropic":
+        body = anthropic_body()
+        body["stop_reason"] = reason
+        return await anthropic(FakeApi().json("/v1/messages", body)).complete(request(), HAIKU)
+    if vendor == "openai":
+        body = openai_body()
+        body["choices"][0]["finish_reason"] = reason
+        api = FakeApi().json("/v1/chat/completions", body)
+        return await openai_provider(api).complete(request(), GPT)
+    if vendor == "gemini":
+        body = gemini_body()
+        body["candidates"][0]["finishReason"] = reason
+        api = FakeApi().json(":generateContent", body)
+        return await gemini_provider(api).complete(request(), FLASH)
+    body = ollama_body()
+    body["done_reason"] = reason
+    return await ollama(FakeApi().json("/api/chat", body)).complete(request(), LLAMA)
+
+
+@pytest.mark.parametrize(
+    ("vendor", "reason", "expected"),
+    [
+        ("anthropic", "end_turn", "stop"),
+        ("anthropic", "stop_sequence", "stop"),
+        ("anthropic", "max_tokens", "length"),
+        ("anthropic", "model_context_window_exceeded", "length"),
+        ("anthropic", "refusal", "content_filter"),
+        ("openai", "stop", "stop"),
+        ("openai", "length", "length"),
+        ("openai", "content_filter", "content_filter"),
+        ("gemini", "STOP", "stop"),
+        ("gemini", "MAX_TOKENS", "length"),
+        ("gemini", "SAFETY", "content_filter"),
+        ("ollama", "stop", "stop"),
+        ("ollama", "length", "length"),
+    ],
+)
+async def test_the_vendors_stop_reason_reaches_the_response(
+    vendor: str, reason: str, expected: str
+) -> None:
+    resp = await _ended(vendor, reason)
+    assert resp.finish_reason == expected
+    assert resp.stop_reason == reason
+
+
+@pytest.mark.parametrize("vendor", ["anthropic", "openai", "gemini", "ollama"])
+async def test_a_stop_reason_conduit_does_not_know_is_not_called_finished(vendor: str) -> None:
+    """A vendor can add one at any time; the safe reading is "not whole"."""
+    resp = await _ended(vendor, "brand_new_reason")
+    assert resp.finish_reason == "length"
+    assert resp.stop_reason == "brand_new_reason"
+
+
+@pytest.mark.parametrize("vendor", ["anthropic", "openai", "gemini", "ollama"])
+async def test_a_vendor_that_gives_no_stop_reason_leaves_both_fields_unset(vendor: str) -> None:
+    resp = await _ended(vendor, None)
+    assert resp.finish_reason is None
+    assert resp.stop_reason is None
+
+
+async def test_a_refusal_with_no_content_is_an_answer_not_a_failure() -> None:
+    """It must not be retried or failed over: another model was not asked for."""
+    body = anthropic_body()
+    body["content"], body["stop_reason"] = [], "refusal"
+    api = FakeApi().json("/v1/messages", body)
+    resp = await anthropic(api).complete(request(), HAIKU)
+    assert (resp.text, resp.finish_reason) == ("", "content_filter")
+    assert len(api.requests) == 1
+
+
+async def test_mock_reports_no_stop_reason() -> None:
+    assert (await mock().complete(request(), ECHO)).finish_reason is None

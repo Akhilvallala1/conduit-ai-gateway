@@ -21,7 +21,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 import httpx
 
@@ -30,6 +30,7 @@ from conduit.contracts import (
     CompletionRequest,
     CompletionResponse,
     Complexity,
+    FinishReason,
     Message,
     Usage,
 )
@@ -275,6 +276,7 @@ class RawCompletion:
     completion_tokens: int
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    stop_reason: str | None = None
 
 
 class BaseProvider(ABC):
@@ -288,6 +290,10 @@ class BaseProvider(ABC):
     """
 
     name: str = "base"
+
+    #: The vendor's stop reasons, in contract terms. One that is missing here is
+    #: reported as "length": Conduit cannot vouch that the reply is whole.
+    finish_reasons: ClassVar[Mapping[str, FinishReason]] = {}
 
     def __init__(
         self,
@@ -342,6 +348,10 @@ class BaseProvider(ABC):
             usage=usage,
             latency_ms=latency_ms,
             routed_tier=resolve_tier(req, spec),
+            finish_reason=(
+                self.finish_reasons.get(raw.stop_reason, "length") if raw.stop_reason else None
+            ),
+            stop_reason=raw.stop_reason or None,
         )
 
     async def health(self) -> bool:

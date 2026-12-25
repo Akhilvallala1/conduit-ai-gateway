@@ -15,6 +15,7 @@ __all__ = [
     "CompletionRequest",
     "CompletionResponse",
     "Complexity",
+    "FinishReason",
     "Guard",
     "GuardVerdict",
     "JudgeScore",
@@ -22,6 +23,11 @@ __all__ = [
     "Provider",
     "Usage",
 ]
+
+
+#: How a completion ended, in the OpenAI vocabulary every caller already knows.
+#: "stop" means the model finished. Anything else means it did not.
+FinishReason = Literal["stop", "length", "content_filter"]
 
 
 class Complexity(str, Enum):
@@ -61,6 +67,8 @@ class CompletionResponse(BaseModel):
     fallback_from: list[str] = Field(
         default_factory=list
     )  # MODEL IDS tried and failed, in order; provider is derivable via the registry
+    finish_reason: FinishReason | None = None  # None => the provider did not say
+    stop_reason: str | None = None  # the provider's own word for it, e.g. "refusal"
 
 
 @runtime_checkable
@@ -84,7 +92,9 @@ class Provider(Protocol):
       never an alias, never None. It must populate `usage` (token counts and the
       priced `cost_usd`) and a measured `latency_ms`. It must not set
       `fallback_from`; only the failover layer that reroutes a failed request
-      may append to that list.
+      may append to that list. If the vendor says why the completion ended, it
+      must set `finish_reason` and `stop_reason`, and it must never report a
+      reply that the model did not finish as "stop".
     - `complete` raises on failure rather than returning a degraded response, so
       the failover layer can distinguish a retryable error from a real answer.
     - `health()` never raises. It reports reachability only and returns False on

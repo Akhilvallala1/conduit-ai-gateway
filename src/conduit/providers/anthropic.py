@@ -13,9 +13,9 @@ remainder.
 
 import os
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 
-from conduit.contracts import CompletionRequest
+from conduit.contracts import CompletionRequest, FinishReason
 
 from .base import (
     HttpProvider,
@@ -45,6 +45,14 @@ class AnthropicProvider(HttpProvider):
     """
 
     name = "anthropic"
+
+    finish_reasons: ClassVar[Mapping[str, FinishReason]] = {
+        "end_turn": "stop",
+        "stop_sequence": "stop",
+        "max_tokens": "length",
+        "model_context_window_exceeded": "length",
+        "refusal": "content_filter",
+    }
 
     def __init__(
         self,
@@ -96,6 +104,7 @@ class AnthropicProvider(HttpProvider):
             completion_tokens=as_int(usage.get("output_tokens")),
             cache_read_tokens=as_int(usage.get("cache_read_input_tokens")),
             cache_write_tokens=as_int(usage.get("cache_creation_input_tokens")),
+            stop_reason=as_str(body.get("stop_reason")),
         )
 
     async def _probe(self) -> bool:

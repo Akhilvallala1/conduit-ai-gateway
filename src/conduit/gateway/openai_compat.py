@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from conduit.contracts import CompletionRequest, CompletionResponse, Message
+from conduit.contracts import CompletionRequest, CompletionResponse, FinishReason, Message
 from conduit.gateway.errors import BadRequestError, StreamingUnsupportedError
 
 __all__ = [
@@ -75,7 +75,7 @@ class OpenAIUsage(BaseModel):
 class ChatCompletionChoice(BaseModel):
     index: int = 0
     message: ChatMessage
-    finish_reason: Literal["stop", "length", "content_filter"] = "stop"
+    finish_reason: FinishReason = "stop"
 
 
 class ChatCompletionResponse(BaseModel):
@@ -161,15 +161,15 @@ def to_openai_response(
 ) -> ChatCompletionResponse:
     """`contracts.CompletionResponse` -> the OpenAI response the SDK parses.
 
-    `finish_reason` is inferred rather than invented: the contract carries no
-    stop reason, so a completion that consumed its entire token budget reports
-    "length" and everything else reports "stop". That is the one distinction a
-    caller can act on, and it is derivable from what we have.
+    `finish_reason` is what the provider reported. Only when a provider reports
+    nothing (`mock`, an old Ollama) is it inferred: a completion that consumed
+    its entire token budget is "length" and everything else is "stop". The
+    provider's own word rides in `x_conduit.stop_reason`, because one OpenAI
+    value can stand for several vendor reasons.
     """
     usage = response.usage
-    finish: Literal["stop", "length"] = (
-        "length" if max_tokens is not None and usage.completion_tokens >= max_tokens else "stop"
-    )
+    spent = max_tokens is not None and usage.completion_tokens >= max_tokens
+    finish: FinishReason = response.finish_reason or ("length" if spent else "stop")
     return ChatCompletionResponse(
         id=f"chatcmpl-{uuid.uuid4().hex}",
         created=created if created is not None else int(time.time()),
@@ -198,6 +198,7 @@ def to_openai_response(
             "cost_usd": usage.cost_usd,
             "cache_read_tokens": usage.cache_read_tokens,
             "cache_write_tokens": usage.cache_write_tokens,
+            **({"stop_reason": response.stop_reason} if response.stop_reason else {}),
             **({"trace_id": trace_id} if trace_id else {}),
         },
     )
