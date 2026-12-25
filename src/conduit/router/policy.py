@@ -3,7 +3,8 @@
 The chain is what the failover layer walks: index 0 is the primary, the rest
 are fallbacks in order. This module is the only place that turns a `Complexity`
 into model ids, and it owns the tier ladder (`downgrade`/`upgrade`) that the
-budget engine uses.
+budget engine uses. It also decides whether a model that a request names fits
+under a tier limit (`admits`).
 
 Pricing lives in `config/models.yaml`, never in logic — `price_usd` reads it.
 """
@@ -96,10 +97,28 @@ class RoutingPolicy:
         return TIER_LADDER[max(0, index - 1)]
 
     @staticmethod
+    def cap(tier: Complexity, limit: Complexity) -> Complexity:
+        """The cheaper of the two tiers."""
+        return min(tier, limit, key=TIER_LADDER.index)
+
+    @staticmethod
     def upgrade(tier: Complexity) -> Complexity:
         """One rung dearer, capped at complex."""
         index = TIER_LADDER.index(tier)
         return TIER_LADDER[min(len(TIER_LADDER) - 1, index + 1)]
+
+    def admits(self, model: str, limit: Complexity) -> bool:
+        """True when a caller limited to `limit` may use `model`.
+
+        A model counts as the lowest tier that `config/models.yaml` lists for it,
+        so one that serves `standard` and `complex` is open to a `standard` key.
+        A model with no row there has no known tier or price, so it counts as the
+        top tier.
+        """
+        spec = self.models.models.get(model) if self.models is not None else None
+        ranks = [TIER_LADDER.index(tier) for tier in spec.tiers] if spec is not None else []
+        rank = min(ranks, default=len(TIER_LADDER) - 1)
+        return rank <= TIER_LADDER.index(limit)
 
     def cheapest_model(self, tier: Complexity = Complexity.TRIVIAL) -> str:
         """The cheapest chain entry for a tier — what the tie-break runs on.

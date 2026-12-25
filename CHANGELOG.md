@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.0 (2026-12-25)
+
+### Behavior change: a key's limits apply to a request that names its model
+
+`max_tier` and the daily budget now apply in the same way to every request. When
+a request names a model:
+
+| The model is | You get |
+|---|---|
+| Within the key's limits | The model you named, as before |
+| Above the key's `max_tier` | The model the router picks for that key |
+| Above the downgraded tier, when the key is over budget and `on_exceed` is `downgrade_tier` | The model the router picks at the downgraded tier |
+
+A model counts as the lowest tier in its `tiers` list in `config/models.yaml`. A
+model that is not in that file counts as `complex`.
+
+These replies are still HTTP 200. The `model` field names the model that
+answered, so read it there if your code depends on one model. Over budget, the
+`X-Conduit-Budget-Exceeded` header says `action=downgrade_tier`. To let a key use
+a larger model, raise its `max_tier` or `daily_budget_usd` in
+`config/gateway.yaml`.
+
+`on_exceed: reject` is the same as before: a key over its budget gets a 429.
+
+### Fixed
+
+- A named model that is within the key's `max_tier` is kept when the prompt itself
+  is above that tier. Before, the router's own pick replaced it.
+
 ## 0.2.0 (2026-12-25)
 
 ### Behavior change: `finish_reason` is now the provider's real reason

@@ -589,6 +589,84 @@ def test_the_tier_ceiling_on_a_key_caps_the_routers_choice(tmp_path: Path) -> No
     assert res.json()["routed_tier"] == Complexity.TRIVIAL.value
 
 
+TOP = "scripted:top"
+
+
+def limited_key_app(
+    tmp_path: Path, scripted: ScriptedProvider, *, daily_budget_usd: float | None
+) -> FastAPI:
+    """A gateway with one complex-only model, and a trivial-ceiling key to ask for it.
+
+    `ECHO` and `SECONDARY` serve every tier, so `TOP` is the only model here that
+    the key's ceiling can rule out.
+    """
+    base = make_config()
+    top = base.models.models[SECONDARY].model_copy(update={"tiers": [Complexity.COMPLEX]})
+    routing = base.routing.model_copy(
+        update={"tiers": {**base.routing.tiers, Complexity.COMPLEX: [TOP, ECHO]}}
+    )
+    models = base.models.model_copy(update={"models": {**base.models.models, TOP: top}})
+    config = base.model_copy(update={"routing": routing, "models": models})
+    settings = gateway_settings()
+    settings = settings.model_copy(
+        update={
+            "api_keys": [
+                key.model_copy(update={"daily_budget_usd": daily_budget_usd})
+                for key in settings.api_keys
+            ]
+        }
+    )
+    return build_app(
+        tmp_path, config=config, settings=settings, registry=scripted_only(config, scripted)
+    )
+
+
+@pytest.mark.parametrize("path", ["/v1/complete", "/v1/chat/completions"])
+def test_the_tier_ceiling_applies_to_a_request_that_names_its_model(
+    tmp_path: Path, path: str
+) -> None:
+    scripted = ScriptedProvider(models=(ECHO, SECONDARY, TOP))
+    body = {**native_body(), "model": TOP}
+    with TestClient(limited_key_app(tmp_path, scripted, daily_budget_usd=None)) as client:
+        capped = client.post(path, json=body, headers={"X-API-Key": TRIVIAL_KEY})
+        allowed = client.post(path, json=body, headers=AUTH)
+
+    assert capped.status_code == 200, capped.text
+    assert capped.json()["model"] == ECHO
+    # A key with no ceiling and budget left still gets the model it asked for.
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["model"] == TOP
+    assert [model for _, model in scripted.calls] == [ECHO, TOP]
+
+
+@pytest.mark.parametrize("path", ["/v1/complete", "/v1/chat/completions"])
+def test_the_daily_budget_applies_to_a_request_that_names_its_model(
+    tmp_path: Path, path: str
+) -> None:
+    scripted = ScriptedProvider(models=(ECHO, SECONDARY, TOP))
+    with TestClient(limited_key_app(tmp_path, scripted, daily_budget_usd=0.0)) as client:
+        res = client.post(path, json={**native_body(), "model": TOP}, headers=AUTH)
+
+    assert res.status_code == 200, res.text
+    assert res.json()["model"] == ECHO
+    assert [model for _, model in scripted.calls] == [ECHO]
+    assert "action=downgrade_tier" in res.headers["X-Conduit-Budget-Exceeded"]
+
+
+def test_a_named_model_within_the_ceiling_is_kept_when_the_tier_is_capped(tmp_path: Path) -> None:
+    scripted = ScriptedProvider(models=(ECHO, SECONDARY, TOP))
+    prompt = "Design a multi-step migration plan and analyze the trade-offs, step by step."
+    with TestClient(limited_key_app(tmp_path, scripted, daily_budget_usd=None)) as client:
+        res = client.post(
+            "/v1/complete",
+            json={**native_body(prompt), "model": SECONDARY},
+            headers={"X-API-Key": TRIVIAL_KEY},
+        )
+    assert res.status_code == 200, res.text
+    assert res.json()["routed_tier"] == Complexity.TRIVIAL.value
+    assert res.json()["model"] == SECONDARY
+
+
 def test_the_telemetry_dashboard_is_mounted_alongside_the_gateway(client: TestClient) -> None:
     """#7 owns the read side; #6 only has to not lose it."""
     assert client.get("/metrics").status_code == 200

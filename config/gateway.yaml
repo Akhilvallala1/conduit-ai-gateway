@@ -3,7 +3,8 @@
 # One row per key. `team` is the telemetry attribution the gateway stamps onto
 # `metadata["team"]`, so /metrics can slice by it (AC-12). `daily_budget_usd`
 # overrides `routing.yaml`'s `budgets.default_daily_usd` for this key alone, and
-# `max_tier` is the ceiling the router is allowed to route it to.
+# `max_tier` is the ceiling the router is allowed to route it to. Both limits also
+# apply when a request names its own model.
 #
 # These are demo keys for the zero-key local path (mock + ollama). Override them
 # in a real deployment with the same env engine every other config file uses:

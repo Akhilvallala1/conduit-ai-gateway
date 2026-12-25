@@ -178,7 +178,7 @@ def create_app(
 
     app = FastAPI(
         title="Conduit",
-        version="0.2.0",
+        version="0.3.0",
         summary="A proxy-first AI gateway: routing, guards, failover and cost telemetry.",
         lifespan=lifespan,
     )

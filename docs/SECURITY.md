@@ -87,6 +87,8 @@ A control is only worth what it covers. These are the known limits by design.
 - **The budget slows spending. It does not stop it by default.** `on_exceed` ships as
   `downgrade_tier`, which has a floor at `trivial`. Use `reject` for a hard stop.
   Cost is added after the reply, so requests in flight at the same time can go over.
+  The budget and `max_tier` also apply to a request that names its own model
+  (`router/service.py`, `Router.route`).
 - **Budgets and rate limits are per process.** They live in memory, reset on restart,
   and are counted separately by each Cloud Run instance.
 - **The egress guard does not redact.** It can block a completion that scores as an
